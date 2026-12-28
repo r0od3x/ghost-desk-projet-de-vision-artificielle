@@ -19,12 +19,55 @@ uv run --locked --python 3.11 python mouse_demo.py --camera 0
 
 Pour choisir une autre webcam, utilisez le numéro indiqué par `list-cameras` dans le projet principal.
 
-- **1 — Clics.** Visez avec l’index. Pincez puis relâchez le pouce et l’index pour un clic gauche. Faites deux pincements au même endroit pour un double-clic. Pour un clic droit, pincez pouce et majeur avec l’index écarté.
+- **1 — Clics.** Visez en déplaçant la main. Pincez puis relâchez le pouce et l’index pour un clic gauche. Faites deux pincements au même endroit pour un double-clic. Pour un clic droit, pincez pouce et majeur avec l’index écarté.
 - **2 — Glisser.** Pincez la carte, déplacez la main, puis relâchez dans le cadre.
 - **3 — Défiler.** Formez un V avec l’index et le majeur tendus et les autres doigts repliés. Gardez le pouce à l’écart, puis montez ou descendez la main.
 - **4 — Sélection.** Pincez dans le fond vide et étirez le rectangle pour sélectionner les fichiers simulés.
 
 Espace met les commandes en pause. R remet à zéro les exercices et les mesures de prévision. Échap ferme la fenêtre. Les gestes agissent uniquement dans la démo. Les seuils de reconnaissance restent à évaluer sur de vraies sessions.
+
+## Curseur fluide et curseur original
+
+La démo démarre avec le curseur fluide (`fluid_mouse.py`). **F** passe au curseur original (`mouse_gestures.py`) et inversement.
+
+- La paume déplace le curseur et les doigts servent seulement à cliquer. Le pincement ne décale donc plus la visée.
+- La main peut rester détendue. Fermez le poing pour lever le curseur, replacez la main, puis rouvrez-la, comme une souris que l’on soulève.
+- Le déplacement est relatif et accéléré, comme sur un pavé tactile. De petits gestes suffisent.
+- Le lissage dépend de la vitesse (filtre One Euro, Casiez et al., 2012) : fort à l’arrêt, faible en mouvement.
+- L’écran affiche des positions intermédiaires entre deux images de la caméra (30 par seconde).
+- **+** et **-** règlent la vitesse du curseur pour la session.
+- Une perte de suivi de moins de 0,2 s est ignorée, même pendant un glisser.
+- Le défilement est continu et continue un instant après le geste.
+
+### Démarrer, puis passer sur le PC
+
+`start.bat`, à la racine du projet, ouvre la démo. Entraînez-vous, puis appuyez sur **W** ou cliquez sur **Sur mon PC** (la main peut le faire) pour piloter Windows.
+
+**Deux mains ouvertes**, tenues une demi-seconde, passent de la souris aux signes. Le même geste revient à la souris. Il fonctionne dans la démo et sur le PC. Baissez une main après le changement.
+
+### Piloter tout Windows : souris, signes et clavier
+
+Pour ouvrir ce mode sans passer par la démo :
+
+```powershell
+uv run --locked --python 3.11 python mouse_demo.py --windows-fluid --camera 0
+```
+
+Une petite barre reste au premier plan sans jamais prendre le focus. Elle a trois modes. Cliquez sur leur nom dans la barre ou appuyez sur **F9** pour passer au suivant.
+
+- **Souris.** Montrez la paume ouverte pendant 1 s pour prendre la main. Les clics et les glisser agissent sur le vrai bureau. Le contrôle se met en pause si la main disparaît 1,5 s, si la vraie souris bouge ou avec F8. Pour reprendre, fermez ou retirez la main, puis montrez de nouveau la paume. Seul l’écran principal est couvert.
+- **Signes.** Chaque signe tenu s’écrit dans l’application active. Cliquez d’abord dans le champ voulu. La main ouverte pendant 3 s revient à la souris. F8 met la saisie en pause.
+- **Clavier.** Un clavier AZERTY s’affiche sous la barre. La main reste la souris : pointez une touche et pincez. Les mots proposés se cliquent aussi, et la vraie souris fonctionne.
+
+Le bouton **Entrée** de la barre valide une recherche ou passe à la ligne. **Échap** ferme GhostDesk, quelle que soit l’application active. Windows refuse la saisie dans les applications lancées en administrateur.
+
+### Comparer les deux curseurs
+
+```powershell
+uv run --locked --python 3.11 python mouse_demo.py --compare --camera 0
+```
+
+Chaque curseur reçoit les dix mêmes cibles. Espace lance une série et **O** inverse l’ordre. Alternez l’ordre d’une personne à l’autre, car la seconde série profite de l’entraînement. Les temps et les clics ratés s’ajoutent à `results/cibles.csv`, sans image ni nom.
 
 ## Apprendre et tester les gestes
 
@@ -37,6 +80,46 @@ La démo démarre avec les règles géométriques. La vignette montre les 21 poi
 5. **P** affiche la position prévue dans 120 ms par une croix jaune. Comparez l’erreur moyenne à celle d’un curseur supposé immobile. Faites une translation régulière puis un arrêt brusque.
 
 La [fiche pédagogique](../../GhostDesk_Sujet_1.md) explique le protocole et ses limites.
+
+## Clavier par signes, inspiré de l’ASL
+
+**L** ouvre ce clavier depuis la démo. Pour l’ouvrir directement :
+
+```powershell
+uv run --locked --python 3.11 python mouse_demo.py --asl --camera 0
+```
+
+Ce n’est pas l’alphabet officiel de la langue des signes américaine. Les lettres faciles viennent de l’ASL. Les autres ont un signe plus simple :
+
+| Lettre | Signe |
+|---|---|
+| M, N | trois ou deux doigts vers le bas, comme les jambes de la lettre |
+| P | main à plat, doigts vers le bas |
+| Q | index vers le bas |
+| J | auriculaire sur le côté |
+| X | main à plat sur le côté |
+| T | pouce levé |
+| U | index et auriculaire levés |
+| Z | pouce, index et majeur |
+| R | index et majeur levés, croisés ou non |
+
+- **Lettre.** Copiez un signe du tableau et gardez-le immobile 0,6 s. L’anneau se remplit, puis la lettre s’écrit une seule fois.
+- **Lettre double.** Glissez la main sur le côté sans changer de signe.
+- **Espace :** main ouverte. Gardez-la une seconde de plus pour écrire le premier mot proposé. Les touches **1–3** choisissent aussi un mot.
+- **Effacer :** pouce vers le bas. Gardez-le pour effacer plusieurs lettres.
+- **Corriger.** Si une lettre est mal reconnue, faites le signe et tapez la bonne lettre sur le clavier. Le modèle apprend votre main en quelques secondes. Seuls les points de la main sont enregistrés, dans `results/asl_personnel.npz`.
+
+Le classifieur est un petit réseau de neurones (128 unités), entraîné au démarrage sur 7 129 mains réduites à 21 points. Les signes tournés (J, M, N, P, Q, X) sont obtenus en faisant pivoter des mains connues.
+
+Résultats image par image, sur des photos absentes de l’entraînement évalué (HaGRID était alors partagé en deux moitiés) :
+
+| Photos de test | Images | Bonne réponse |
+|---|---|---|
+| Lettres reprises de l’ASL, autre jeu de photos | 2 089 | 91 % |
+| Signes tournés, même jeu (N et Q en partie tournés par calcul) | 672 | 94 % |
+| Inconnus filmés chez eux (HaGRID) | 1 109 | 88 % |
+
+Points de la main (`asl_points.npz`, sous licence CC BY-SA 4.0) : [ASLNow!](https://huggingface.co/datasets/sid220/asl-now-fingerspelling) (MIT), [ASL Static Landmarks v1](https://huggingface.co/datasets/Siruyy/asl-static-landmarks-v1) (CC BY 4.0) et [HaGRID](https://github.com/hukenovs/hagrid) (CC BY-SA 4.0). Les points ont été recentrés et mis à l’échelle.
 
 ## Clavier intégré à la souris
 

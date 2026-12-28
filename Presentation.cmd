@@ -3,7 +3,8 @@ setlocal
 cd /d "%~dp0demos\gesture-mouse" || exit /b 1
 echo GhostDesk - 1 Webcam     2 Simulation souris     3 Clavier sans camera
 echo             4 Bureau 1 index     5 Bureau 2 index     6 Clavier Windows
-choice /c 123456 /n /m "Mode [1/2/3/4/5/6] ? "
+echo             7 Tout Windows (souris, signes, clavier)     8 Comparer les curseurs     9 Clavier par signes
+choice /c 123456789 /n /m "Mode [1-9] ? "
 set "NUM=%ERRORLEVEL%"
 if "%NUM%"=="3" (
   set "MODE=--desk-test"
@@ -17,6 +18,9 @@ if "%NUM%"=="3" (
 if "%NUM%"=="4" set "MODE=--desk %MODE%"
 if "%NUM%"=="5" set "MODE=--desk-two %MODE%"
 if "%NUM%"=="6" set "MODE=--windows-keyboard %MODE%"
+if "%NUM%"=="7" set "MODE=--windows-fluid %MODE%"
+if "%NUM%"=="8" set "MODE=--compare %MODE%"
+if "%NUM%"=="9" set "MODE=--asl %MODE%"
 if exist ".venv\Scripts\python.exe" (
   ".venv\Scripts\python.exe" -u mouse_demo.py %MODE%
 ) else (

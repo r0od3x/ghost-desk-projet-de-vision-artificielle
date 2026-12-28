@@ -5,15 +5,18 @@ import sys
 from importlib import import_module
 from pathlib import Path
 from threading import Thread
-from time import monotonic
+from time import monotonic, perf_counter, sleep
 from zipfile import BadZipFile
 
 import cv2
 import numpy as np
 
+from fluid_mouse import FluidMouse, Glide
+from hand_pair import HandPair
 from gesture_learning import GestureModel, GuidedCapture, PROFILE, features
+from latest_camera import LatestCamera
 from mouse_gestures import HandMouse
-from mouse_scene import Practice, draw, draw_capture, contains, TABS, TARGET, DROP, WIDTH, HEIGHT
+from mouse_scene import Practice, draw, draw_capture, contains, TABS, TARGET, DROP, PC_BUTTON, WIDTH, HEIGHT
 from pointer_forecast import PointerForecast
 
 
@@ -31,7 +34,12 @@ def landmarks(tracker, frame, timestamp):
     import mediapipe as mp
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-    return tracker.detect_for_video(image, timestamp).hand_landmarks
+    # The mouse and keyboard screens share one tracker but count time apart. MediaPipe
+    # stops with an error unless each timestamp is greater than the previous one.
+    timestamp = max(timestamp, getattr(tracker, "last_timestamp", -1) + 1)
+    tracker.last_timestamp = timestamp
+    hands = tracker.detect_for_video(image, timestamp).hand_landmarks
+    return hands[:1] if getattr(tracker, "one_hand", False) else hands
 
 
 def run_replay(title):
@@ -80,6 +88,9 @@ def main():
     modes.add_argument("--desk", action="store_true", help="Clavier de bureau direct")
     modes.add_argument("--desk-two", action="store_true", help="Deux index, chacun dans sa moitie")
     modes.add_argument("--windows-mouse", action="store_true", help="Souris systeme Windows, maintenir F8")
+    modes.add_argument("--windows-fluid", action="store_true", help="Souris, signes et clavier AZERTY pour tout Windows")
+    modes.add_argument("--compare", action="store_true", help="Memes cibles avec les deux curseurs, temps et clics rates")
+    modes.add_argument("--asl", action="store_true", help="Clavier par signes de la main, inspire de l ASL")
     modes.add_argument("--windows-keyboard", action="store_true", help="Envoyer le brouillon au bureau Windows")
     args = parser.parse_args()
     title = "GhostDesk - souris gestuelle"
@@ -101,15 +112,27 @@ def main():
     model = Path(__file__).with_name("hand_landmarker.task")
     if not model.is_file():
         parser.exit(1, "Modele manquant. Telechargez hand_landmarker.task comme indique dans le README.\n")
-    if (args.windows_mouse or args.windows_keyboard) and sys.platform != "win32":
+    if (args.windows_mouse or args.windows_fluid or args.windows_keyboard) and sys.platform != "win32":
         parser.error("Ce mode nécessite Windows.")
-    if args.desk or args.desk_two or args.windows_mouse or args.windows_keyboard:
-        camera = cv2.VideoCapture(args.camera)
+    if args.desk or args.desk_two or args.windows_mouse or args.windows_fluid or args.compare or args.asl or args.windows_keyboard:
+        camera = (LatestCamera if args.windows_fluid or args.compare or args.asl else cv2.VideoCapture)(args.camera)
         try:
             if not camera.isOpened():
                 parser.error("Camera indisponible. Fermez les autres apercus.")
-            with make_tracker(model, num_hands=2 if args.desk_two else 1) as tracker:
-                if args.windows_mouse:
+            with make_tracker(model, num_hands=2 if args.desk_two or args.windows_fluid or args.asl else 1) as tracker:
+                if args.windows_fluid:
+                    from windows_hands import run_windows_hands
+                    run_windows_hands(camera, tracker, landmarks)
+                elif args.asl:
+                    from asl_keyboard import run_asl
+                    from group_keyboard import GroupKeyboard
+                    title = "GhostDesk - Clavier par signes"
+                    cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+                    run_asl(GroupKeyboard(), camera, tracker, title, landmarks)
+                elif args.compare:
+                    from target_test import run_targets
+                    run_targets(camera, tracker, landmarks)
+                elif args.windows_mouse:
                     from live_mouse import run_windows
                     run_windows(camera, tracker, landmarks)
                 else:
@@ -130,12 +153,16 @@ def main():
     # Do it while the camera starts, so the last capture doesn't freeze the UI.
     warmup = Thread(target=import_module, args=("sklearn.svm",), daemon=True)
     warmup.start()
-    camera = cv2.VideoCapture(args.camera)
+    camera = LatestCamera(args.camera)
     try:
         if not camera.isOpened():
             raise RuntimeError("Camera indisponible. Fermez les autres apercus.")
-        with make_tracker(model) as tracker:
-            mouse, practice = HandMouse(), Practice()
+        with make_tracker(model, num_hands=2) as tracker:
+            pair, desktop = HandPair(), False
+            cursor = FluidMouse     # F switches back to HandMouse
+            mouse, practice = cursor(), Practice()
+            glide = glided = None
+            practice.message = "La paume dirige, pouce + index clique, le poing leve le curseur. Deux mains ouvertes : signes."
             timestamp = -1
             paused = False
             pending_mode = None
@@ -150,7 +177,9 @@ def main():
 
             def click_tab(event, x, y, flags, userdata):
                 nonlocal pending_mode
-                if capture is None and event == cv2.EVENT_LBUTTONDOWN:
+                if capture is None and event == cv2.EVENT_LBUTTONDOWN and contains(PC_BUTTON, (x, y)):
+                    practice.desktop = True
+                elif capture is None and event == cv2.EVENT_LBUTTONDOWN:
                     pending_mode = next((i for i, rect in enumerate(TABS) if contains(rect, (x, y))), None)
 
             cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
@@ -162,10 +191,12 @@ def main():
                     raise RuntimeError("La camera a cesse de fournir des images.")
                 frame = cv2.flip(frame, 1)
                 h, w = frame.shape[:2]
-                now = monotonic()
-                timestamp = max(timestamp + 1, int(now * 1000))
+                now = perf_counter()    # monotonic() has 15 ms steps on Windows
+                timestamp = max(timestamp + 1, int(monotonic() * 1000))
                 hands = landmarks(tracker, frame, timestamp) if not paused else []
-                hand = hands[0] if hands else None
+                hand, both, switch = pair.update(hands, w / h, now)
+                if both and capture is None:
+                    hand = None         # not a cursor movement
                 vector = features(hand, w/h)
                 if vector is None:
                     hand = None
@@ -193,55 +224,93 @@ def main():
                 if pending_mode is not None:
                     practice.set_mode(pending_mode)
                     pending_mode = None
-                    mouse = HandMouse()
+                    mouse = cursor()
                 point, event = mouse.update(hand, now, w / h, pose=pose if learned else None)
                 if not paused:
                     practice.update(point, event, now)
+                    practice.scroll(getattr(mouse, "scroll_delta", 0.0))
                 if practice.mode != old_mode:
-                    mouse = HandMouse()
+                    mouse = cursor()
                     if forecast:
                         forecast.update(None, now)
                 future = forecast.update(point if mouse.last is not None else None, now) if forecast else None
-                cv2.imshow(title, draw(practice, point, mouse, frame, hand is not None, paused,
-                                       hand=hand, vector=vector, model=classifier, pose=pose,
-                                       learned=learned, forecast=forecast, future=future))
-                key = cv2.waitKey(1) & 0xff
+                if glided is not mouse:
+                    glide, glided = Glide(mouse.point) if isinstance(mouse, FluidMouse) else None, mouse
+                while True:     # the screen is faster than the camera: redraw the cursor meanwhile
+                    shown = point
+                    if glide is not None:
+                        shown = glide.update(mouse, perf_counter())
+                        if mouse.dragging and not paused:
+                            practice.update(shown, None, now)
+                    cv2.imshow(title, draw(practice, shown, mouse, frame, hand is not None, paused,
+                                           hand=hand, vector=vector, model=classifier, pose=pose,
+                                           learned=learned, forecast=forecast, future=future))
+                    key = cv2.pollKey() & 0xff
+                    if glide is None or key != 0xff or camera.waiting:
+                        break
+                    sleep(0.004)
+                if key in b"+=-" and cursor is FluidMouse:
+                    FluidMouse.speed = min(3.0, max(0.4, FluidMouse.speed * (1 / 1.15 if key == ord("-") else 1.15)))
+                    practice.message = f"Vitesse du curseur : {FluidMouse.speed:.2f}"
                 if key == 27 or cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
                     break
-                if key in b"kKgGdD":
+                if switch and capture is None:
+                    key = ord("l")
+                if practice.desktop or key in b"wW":
+                    if sys.platform == "win32":
+                        desktop = True
+                        break
+                    practice.desktop = False
+                    practice.message = "Ce mode demande Windows."
+                if key in (ord("f"), ord("F")):
+                    practice.cancel()
+                    cursor = HandMouse if cursor is FluidMouse else FluidMouse
+                    mouse = cursor()
+                    if forecast:
+                        forecast.update(None, now)
+                    practice.message = "Curseur " + ("fluide : la paume dirige, le poing leve" if cursor is FluidMouse else "original : l'index dirige")
+                if key in b"kKlLgGdD":
                     from group_keyboard import GroupKeyboard, run_keyboard
                     keyboard = keyboard or GroupKeyboard()
                     practice.cancel()
-                    mouse = HandMouse()
+                    mouse = cursor()
                     if forecast:
                         forecast.update(None, now)
                     cv2.setMouseCallback(title, lambda *args: None)
+                    tracker.one_hand = key not in b"lL"      # these keyboards expect a single hand
                     if key in b"dD":
                         from desk_keyboard import run_desk
                         practice.message = run_desk(keyboard, camera, tracker, title)
+                    elif key in b"lL":
+                        from asl_keyboard import run_asl
+                        practice.message = run_asl(keyboard, camera, tracker, title, landmarks)
                     else:
                         practice.message = run_keyboard(keyboard, camera, tracker, title, key in b"gG")
                     if cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
                         break
                     cv2.setMouseCallback(title, click_tab)
+                    tracker.one_hand = False
+                    pair = HandPair()
+                    pair.since = pair.both_at = perf_counter()
+                    pair.fired = True
                     pending_mode = None
                     timestamp = int(monotonic()*1000)
                 elif key in (ord("r"), ord("R")):
                     mode = practice.mode
-                    mouse, practice = HandMouse(), Practice()
+                    mouse, practice = cursor(), Practice()
                     practice.set_mode(mode)
                     if forecast:
                         forecast = PointerForecast()
                 elif ord("1") <= key <= ord("4"):
                     practice.set_mode(key - ord("1"))
-                    mouse = HandMouse()
+                    mouse = cursor()
                     if forecast:
                         forecast.update(None, now)
                 elif key in (ord("p"), ord("P")):
                     forecast = None if forecast else PointerForecast()
                 elif key in (ord("a"), ord("A"), ord("m"), ord("M")):
                     practice.cancel()
-                    mouse = HandMouse()
+                    mouse = cursor()
                     if forecast:
                         forecast.update(None, now)
                     if key in (ord("a"), ord("A")):
@@ -261,8 +330,13 @@ def main():
                 elif key == 32:
                     paused = not paused
                     practice.cancel()
-                    mouse = HandMouse()
+                    mouse = cursor()
                     practice.message = "Controle en pause" if paused else "Ouvrez la main pour reprendre."
+            if desktop:
+                from windows_hands import run_windows_hands
+                cv2.destroyWindow(title)
+                print("GhostDesk pilote maintenant Windows. Echap : quitter.", flush=True)
+                run_windows_hands(camera, tracker, landmarks)
     finally:
         camera.release()
         cv2.destroyAllWindows()

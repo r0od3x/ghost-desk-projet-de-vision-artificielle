@@ -63,6 +63,12 @@ class MouseDemoTests(unittest.TestCase):
         practice.update(np.array([200., 200.]), "cancel")
         np.testing.assert_array_equal(practice.card, original)
 
+    def test_button_that_goes_to_the_desktop(self):
+        practice = Practice()
+        for event in ("down", "up"):
+            practice.update(np.array([870., 40.]), event, 1)
+        self.assertTrue(practice.desktop)
+
     def test_right_and_double_click(self):
         practice = Practice()
         target = np.array([750., 230.])

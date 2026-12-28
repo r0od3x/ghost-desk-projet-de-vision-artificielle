@@ -17,6 +17,7 @@ DROP = (630, 370, 870, 530)
 SELECT_AREA = (390, 175, 930, 535)
 MODES = ("Clics", "Glisser", "Defiler", "Selection")
 TABS = [(20 + i * 235, 112, 240 + i * 235, 150) for i in range(4)]
+PC_BUTTON = (800, 14, 945, 62)
 FILES = [(450 + col * 160, 260 + row * 155, 540 + col * 160, 320 + row * 155)
          for row in range(2) for col in range(3)]
 HELP = (
@@ -49,6 +50,7 @@ class Practice:
         self.moved = False
         self.clicks = self.drops = self.double_clicks = self.right_clicks = 0
         self.scroll_offset = 0
+        self.scroll_position = 0.0
         self.scroll_events = 0
         self.selection = set()
         self.box = None
@@ -60,6 +62,7 @@ class Practice:
             user32 = ctypes.windll.user32
             self.double_interval = user32.GetDoubleClickTime() / 1000
             self.double_distance = max(user32.GetSystemMetrics(36), user32.GetSystemMetrics(37))
+        self.desktop = False        # the button that goes to the real desktop was clicked
         self.message = "Ouvrez la main, puis pointez avec l'index."
 
     def cancel(self):
@@ -75,6 +78,9 @@ class Practice:
         self.message = HELP[mode][0]
 
     def click(self, point, now):
+        if contains(PC_BUTTON, point):
+            self.desktop = True
+            return
         if self.menu is not None:
             x, y = self.menu
             if contains((x, y, x + 200, y + 80), point):
@@ -98,6 +104,15 @@ class Practice:
         else:
             self.last_click = None
 
+    def scroll(self, amount):
+        """Continuous scrolling, in lines."""
+        if not amount or self.mode != 2:
+            return
+        self.last_click = None
+        self.scroll_position = float(np.clip(self.scroll_position + amount, 0, 24))
+        self.scroll_offset = int(self.scroll_position)
+        self.message = "Defilement vers le bas" if amount > 0 else "Defilement vers le haut"
+
     def update(self, point, event, now=None):
         now = monotonic() if now is None else now
         if event == "cancel":
@@ -118,6 +133,7 @@ class Practice:
             if self.mode == 2:
                 delta = -1 if event == "scroll_up" else 1
                 self.scroll_offset = int(np.clip(self.scroll_offset + delta, 0, 24))
+                self.scroll_position = float(self.scroll_offset)
                 self.scroll_events += 1
                 self.message = "Defilement vers le haut" if delta < 0 else "Defilement vers le bas"
             return
@@ -238,10 +254,12 @@ def draw(practice, point, mouse, frame, tracked, paused=False, *, hand=None,
         label("SIMULATION  /  sans webcam", (500, 42), 0.72, yellow)
         label(f"{replay}    |    Regles    |    P : prediction    |    Espace : pause    |    Echap : quitter", (20, 83), 0.55)
     else:
-        method = "SVM" if learned else "Regles"
+        method = getattr(mouse, "name", "Original") + ("  SVM" if learned else "  Regles")
         status = "A : entrainer le SVM" if model is None else f"Test : {model.hits}/4   S : sauver profil"
-        label(f"{method}    /    {status}", (440, 42), 0.62, accent)
-        label("1-4 Exercices   D Bureau   K Main   G Regard   A Apprendre   M Methode   P Prediction   Espace Pause   R Reset   Esc Quitter", (20, 83), 0.43)
+        label(f"{method}  /  {status}", (420, 42), 0.5, accent)
+        cv2.rectangle(canvas, PC_BUTTON[:2], PC_BUTTON[2:], (122, 84, 38), -1)
+        label("Sur mon PC  W", (812, 44), 0.55)
+        label("1-4 Exercices   F Curseur   + - Vitesse   D Bureau   K Clavier   L Signes   G Regard   A Apprendre   M Methode   P Prediction   Espace Pause   R Reset   Esc Quitter", (20, 83), 0.33)
     status_color = (170, 230, 145) if tracked else (140, 190, 255)
     label("21 points" if tracked else "Montrez une main entiere", (20, 342), 0.52, status_color)
     if vector is not None:
@@ -265,14 +283,16 @@ def draw(practice, point, mouse, frame, tracked, paused=False, *, hand=None,
         if tracked and not paused:
             progress = 1.0 if mouse.scrolling else 0.0
             if mouse.candidate == "scroll":
-                progress = min(1., (mouse.last - mouse.since) / .3)
+                progress = min(1., (mouse.last - mouse.since) / getattr(mouse, "hold_scroll", .3))
             label(mouse.scroll_hint, (20, 478), 0.53, accent if mouse.scrolling else yellow)
             cv2.rectangle(canvas, (20, 496), (345, 505), (64, 53, 43), -1)
             cv2.rectangle(canvas, (20, 496), (20+int(325*progress),505), accent,-1)
         cv2.rectangle(canvas, (390, 170), (930, 535), (45, 39, 34), -1)
-        for i in range(6):
-            label(f"Document {practice.scroll_offset + i + 1:02d}", (420, 215 + 52 * i), 0.7)
-        top = 185 + int(270 * practice.scroll_offset / 24)
+        page = canvas[172:534, 392:905]
+        shift = practice.scroll_position - practice.scroll_offset
+        for i in range(8):
+            write_label(page, f"Document {practice.scroll_offset + i + 1:02d}", (28, round(43 + 52 * (i - shift))), 0.7)
+        top = 185 + int(270 * practice.scroll_position / 24)
         cv2.rectangle(canvas, (910, top), (918, top + 55), (150, 210, 160), -1)
     else:
         cv2.rectangle(canvas, SELECT_AREA[:2], SELECT_AREA[2:], (45, 39, 34), -1)
@@ -293,7 +313,7 @@ def draw(practice, point, mouse, frame, tracked, paused=False, *, hand=None,
         cv2.rectangle(canvas, (x, y), (x + 200, y + 80), (80, 65, 45), -1)
         label("Ouvrir (demo)", (x + 10, y + 26))
         label("Informations", (x + 10, y + 65))
-    state = "PAUSE" if paused else "DEFILEMENT" if mouse.scrolling else "CLIC DROIT" if mouse.right_pressed else "PINCE" if mouse.pressed else "POINTEUR"
+    state = "PAUSE" if paused else "DEFILEMENT" if mouse.scrolling else "CLIC DROIT" if mouse.right_pressed else "PINCE" if mouse.pressed else "CURSEUR LEVE (poing)" if getattr(mouse, "fist", False) else "POINTEUR"
     label(f"Etat: {state}", (20, 565), 0.7, (130, 240, 180))
     label(practice.message, (20, 600), 0.56)
     if forecast is not None:
